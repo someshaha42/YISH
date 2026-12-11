@@ -1,0 +1,8 @@
+{
+  "id": "loading",
+  "type": "animated_webp",
+  "assetPath": "animations/anim_loading.webp",
+  "fps": 24,
+  "loop": true,
+  "soundEffect": "click"
+}

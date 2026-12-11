@@ -1,0 +1,17 @@
+{
+  "id": "processing_frames",
+  "type": "frame_sequence",
+  "frames": [
+    "animations/frames/proc_00.webp",
+    "animations/frames/proc_01.webp",
+    "animations/frames/proc_02.webp",
+    "animations/frames/proc_03.webp",
+    "animations/frames/proc_04.webp",
+    "animations/frames/proc_05.webp",
+    "animations/frames/proc_06.webp",
+    "animations/frames/proc_07.webp"
+  ],
+  "fps": 12,
+  "loop": true,
+  "soundEffect": "process"
+}

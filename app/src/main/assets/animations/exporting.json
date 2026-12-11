@@ -1,0 +1,8 @@
+{
+  "id": "exporting",
+  "type": "animated_webp",
+  "assetPath": "animations/anim_exporting.webp",
+  "fps": 24,
+  "loop": true,
+  "soundEffect": "process"
+}

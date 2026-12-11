@@ -1,0 +1,13 @@
+{
+  "id": "zoom-out",
+  "category": "in_out",
+  "defaultDurationMs": 500,
+  "minMs": 100,
+  "maxMs": 2000,
+  "easing": "cubicBezier(0.22, 1.0, 0.36, 1.0)",
+  "properties": [
+    "scale",
+    "opacity"
+  ],
+  "soundEffect": "click"
+}

@@ -1,0 +1,11 @@
+{
+  "id": "shutter_button",
+  "pressScale": 0.86,
+  "releaseScale": 1.0,
+  "durationMs": 140,
+  "rippleAlpha": 0.28,
+  "colorHighlightHex": "#E53935",
+  "soundEffect": "click",
+  "haptic": true,
+  "routeTarget": "camera"
+}

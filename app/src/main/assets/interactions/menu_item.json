@@ -1,0 +1,11 @@
+{
+  "id": "menu_item",
+  "pressScale": 0.97,
+  "releaseScale": 1.0,
+  "durationMs": 100,
+  "rippleAlpha": 0.14,
+  "colorHighlightHex": "#93C5FD",
+  "soundEffect": "click",
+  "haptic": false,
+  "routeTarget": ""
+}

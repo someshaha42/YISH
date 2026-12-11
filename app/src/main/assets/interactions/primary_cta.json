@@ -1,0 +1,11 @@
+{
+  "id": "primary_cta",
+  "pressScale": 0.95,
+  "releaseScale": 1.0,
+  "durationMs": 130,
+  "rippleAlpha": 0.22,
+  "colorHighlightHex": "#2563EB",
+  "soundEffect": "click",
+  "haptic": true,
+  "routeTarget": ""
+}

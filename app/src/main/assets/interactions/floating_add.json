@@ -1,0 +1,11 @@
+{
+  "id": "floating_add",
+  "pressScale": 0.9,
+  "releaseScale": 1.0,
+  "durationMs": 130,
+  "rippleAlpha": 0.24,
+  "colorHighlightHex": "#FF6B6B",
+  "soundEffect": "click",
+  "haptic": true,
+  "routeTarget": "editor_add"
+}

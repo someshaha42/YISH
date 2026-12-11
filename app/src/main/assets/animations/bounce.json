@@ -1,0 +1,12 @@
+{
+  "id": "bounce",
+  "category": "in_out",
+  "defaultDurationMs": 500,
+  "minMs": 100,
+  "maxMs": 2000,
+  "easing": "bounce(0.4, 0.5)",
+  "properties": [
+    "location"
+  ],
+  "soundEffect": "click"
+}

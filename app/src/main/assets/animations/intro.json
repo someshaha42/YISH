@@ -1,0 +1,8 @@
+{
+  "id": "intro",
+  "type": "animated_webp",
+  "assetPath": "animations/anim_intro.webp",
+  "fps": 24,
+  "loop": true,
+  "soundEffect": "done"
+}

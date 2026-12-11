@@ -1,0 +1,11 @@
+{
+  "id": "icon_button",
+  "pressScale": 0.9,
+  "releaseScale": 1.0,
+  "durationMs": 110,
+  "rippleAlpha": 0.18,
+  "colorHighlightHex": "#38BDF8",
+  "soundEffect": "click",
+  "haptic": true,
+  "routeTarget": ""
+}

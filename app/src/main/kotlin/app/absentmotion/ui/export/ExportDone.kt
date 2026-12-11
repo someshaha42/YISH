@@ -1,0 +1,79 @@
+package app.absentmotion.ui.export
+import androidx.annotation.StringRes
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.absentmotion.export.ExportKind
+import app.absentmotion.export.ExportResult
+import app.absentmotion.export.verificationLine
+import app.absentmotion.i18n.text
+import app.absentmotion.ui.theme.Am
+import app.absentmotion.ui.theme.enterFade
+import app.absentmotion.ui.theme.presence
+import androidx.compose.ui.res.stringResource
+import app.absentmotion.R
+import app.absentmotion.ui.animation.WebpSolidBackdrop
+import app.absentmotion.ui.interaction.interactiveTouch
+
+@Composable
+fun DoneScreen(kind: ExportKind, result: ExportResult, onClose: () -> Unit, onShare: () -> Unit) {
+    app.absentmotion.platform.ExportBars(dark = true, running = false)
+    Column(Modifier.fillMaxSize().presence().enterFade(10.dp).statusBarsPadding().navigationBarsPadding()) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(stringResource(R.string.saved_to_storage), color = Am.OnNavy, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(4.dp))
+            Text(result.where, color = Am.OnNavy.copy(alpha = 0.7f), fontSize = 13.sp, textAlign = TextAlign.Center)
+            result.verification?.let { v ->
+                Text(
+                    verificationLine(v).text(), Modifier.padding(top = 2.dp), color = if (v.ok) Am.OnNavy.copy(alpha = 0.7f) else Am.OnNavyAccent,
+                    fontSize = 13.sp, textAlign = TextAlign.Center, maxLines = 3,
+                )
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            WebpSolidBackdrop(R.drawable.bg_solid_scrim, Modifier.matchParentSize())
+            app.absentmotion.platform.ExportMediaPreview(kind, result.uris)
+        }
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(15.dp)) {
+            BottomButton(stringResource(shareLabel(kind)), ExportIcons.Share, onShare)
+            BottomButton(stringResource(R.string.ok), null, onClose)
+        }
+    }
+}
+
+@StringRes
+private fun shareLabel(kind: ExportKind) = when (kind) {
+    ExportKind.Video -> R.string.export_share_video
+    ExportKind.Gif -> R.string.export_share_gif
+    ExportKind.Sequence -> R.string.export_share_sequence
+    ExportKind.Frame, ExportKind.FrameAs -> R.string.export_share_image
+    ExportKind.Xml -> R.string.export_share_xml
+    ExportKind.Package -> R.string.export_share
+    ExportKind.Audio -> R.string.export_share_audio
+}
+
+@Composable
+private fun BottomButton(label: String, @DrawableRes icon: Int?, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(57.dp).clip(RoundedCornerShape(5.dp)).background(Am.NavyHi).interactiveTouch("primary_cta", onClick = onClick),
+        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(painterResource(icon), null, Modifier.padding(horizontal = 15.dp).size(20.dp), tint = Am.OnNavy)
+        Text(label, Modifier.padding(end = if (icon != null) 15.dp else 0.dp), color = Am.OnNavy, fontSize = 17.sp)
+    }
+}
+

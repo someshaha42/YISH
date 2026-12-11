@@ -1,0 +1,12 @@
+{
+  "id": "pulse",
+  "category": "loop",
+  "defaultDurationMs": 1000,
+  "minMs": 200,
+  "maxMs": 4000,
+  "easing": "linear",
+  "properties": [
+    "scale"
+  ],
+  "soundEffect": "click"
+}

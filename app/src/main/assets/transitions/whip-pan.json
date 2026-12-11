@@ -1,0 +1,12 @@
+{
+  "id": "whip-pan",
+  "category": "transition",
+  "overlap": true,
+  "direction": "left",
+  "defaultDurationMs": 500,
+  "minMs": 100,
+  "maxMs": 2000,
+  "easing": "cubicBezier(0.8, 0.0, 0.2, 1.0)",
+  "supportsFx": true,
+  "soundEffect": "click"
+}

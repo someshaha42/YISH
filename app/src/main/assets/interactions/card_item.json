@@ -1,0 +1,11 @@
+{
+  "id": "card_item",
+  "pressScale": 0.98,
+  "releaseScale": 1.0,
+  "durationMs": 120,
+  "rippleAlpha": 0.12,
+  "colorHighlightHex": "#DBEAFE",
+  "soundEffect": "click",
+  "haptic": false,
+  "routeTarget": "editor"
+}

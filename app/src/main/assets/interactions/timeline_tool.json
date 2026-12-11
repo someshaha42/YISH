@@ -1,0 +1,11 @@
+{
+  "id": "timeline_tool",
+  "pressScale": 0.92,
+  "releaseScale": 1.0,
+  "durationMs": 100,
+  "rippleAlpha": 0.2,
+  "colorHighlightHex": "#38BDF8",
+  "soundEffect": "click",
+  "haptic": true,
+  "routeTarget": ""
+}

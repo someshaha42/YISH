@@ -1,0 +1,11 @@
+{
+  "id": "tab_item",
+  "pressScale": 0.94,
+  "releaseScale": 1.0,
+  "durationMs": 120,
+  "rippleAlpha": 0.16,
+  "colorHighlightHex": "#60A5FA",
+  "soundEffect": "click",
+  "haptic": false,
+  "routeTarget": ""
+}

@@ -1,0 +1,8 @@
+{
+  "name": "AbsentMotion",
+  "description": "Motion graphics, keyframe animation, and video editing studio for Android.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

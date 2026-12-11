@@ -1,0 +1,316 @@
+package app.absentmotion.ui.editor
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Text
+import androidx.compose.material3.Icon
+import androidx.annotation.DrawableRes
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import app.absentmotion.editor.chosenLayers
+import app.absentmotion.editor.deleteChosen
+import app.absentmotion.editor.alignClipTimes
+import app.absentmotion.editor.moveClipEdges
+import app.absentmotion.model.cutBetween
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import app.absentmotion.editor.EditorState
+import app.absentmotion.editor.MultiSelect
+import app.absentmotion.editor.StylePart
+import app.absentmotion.editor.addCamera
+import app.absentmotion.editor.addEmptyGroup
+import app.absentmotion.editor.addModel
+import app.absentmotion.editor.addNull
+import app.absentmotion.editor.alignSelection
+import app.absentmotion.editor.distributeSelection
+import app.absentmotion.editor.groupLayers
+import app.absentmotion.editor.pasteStyle
+import app.absentmotion.editor.setParent
+import app.absentmotion.editor.unparentChildrenOf
+import app.absentmotion.ui.theme.Am
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import android.util.Log
+import android.widget.Toast
+import app.absentmotion.model.canAnimate
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import app.absentmotion.R
+import app.absentmotion.editor.addSvg
+import app.absentmotion.library.ProjectStore
+import app.absentmotion.media.MAX_MODEL_BYTES
+import app.absentmotion.media.MODEL_TRIANGLE_BUDGET
+import app.absentmotion.media.modelFiles
+import app.absentmotion.media.parseModel
+import app.absentmotion.model.importSvg
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private val ItemShape = RoundedCornerShape(4.dp)
+
+@Composable
+private fun TextButton(label: String, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit = {}) {
+    Box(
+        modifier.alpha(if (enabled) 1f else DimAlpha).clip(ItemShape).background(Am.Button).then(if (enabled) Modifier.clickable(onClick = onClick) else Modifier),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, color = Am.OnDark, fontSize = 12.sp, maxLines = 2, softWrap = true, lineHeight = 14.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
+}
+
+@Composable
+internal fun ObjectPage(state: EditorState, modifier: Modifier) {
+    var picking by remember { mutableStateOf(false) }
+    var reading by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val models = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) scope.launch {
+            reading = true
+            val note = try { importModel(context, state, uris) } finally { reading = false }
+            note?.let { Toast.makeText(context, it, Toast.LENGTH_LONG).show() }
+        }
+    }
+    val svg = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> if (uri != null) scope.launch { state.importSvgFile(context, uri) } }
+    if (picking) {
+        ElementPicker(state, modifier)
+        return
+    }
+    Column(modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(stringResource(R.string.camera), Modifier.size(70.dp, 80.dp)) { state.addCamera() }
+            TextButton(stringResource(R.string.structure_null), Modifier.size(70.dp, 80.dp)) { state.addNull() }
+            TextButton(stringResource(R.string.structure_empty_group), Modifier.size(70.dp, 80.dp)) { state.addEmptyGroup() }
+            TextButton(stringResource(R.string.structure_asset_project), Modifier.size(70.dp, 80.dp)) { picking = true }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(stringResource(R.string.structure_import_svg), Modifier.size(70.dp, 80.dp)) { svg.launch(arrayOf("image/svg+xml")) }
+            TextButton(stringResource(R.string.structure_3d_model), Modifier.size(70.dp, 80.dp), enabled = !reading) { models.launch(arrayOf("*/*")) }
+        }
+    }
+}
+
+private const val MaxSvgBytes = 16 shl 20
+
+internal suspend fun EditorState.importSvgFile(context: Context, uri: Uri) {
+    val host = scene
+    val start = host.frameStart(frame)
+    val end = host.frameEnd(frame + settings.defaultLayerDuration * host.fps)
+    fun say(text: String) = Toast.makeText(context, text, Toast.LENGTH_LONG).show()
+    val result = try {
+        withContext(Dispatchers.IO) {
+            val name = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                if (c.moveToFirst()) c.getString(0) else null
+            } ?: uri.lastPathSegment.orEmpty()
+            val bytes = context.contentResolver.openInputStream(uri)?.use { it.readNBytes(MaxSvgBytes + 1) } ?: throw java.io.IOException("unreadable")
+            if (bytes.size > MaxSvgBytes) throw java.io.IOException("too large")
+            importSvg(String(bytes, Charsets.UTF_8), name.substringAfterLast('/').removeSuffix(".svg").removeSuffix(".SVG"), host, start, end)
+        }
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("AMSvg", "cannot import $uri", e)
+        say(context.getString(R.string.structure_svg_unreadable))
+        return
+    }
+    val layer = result.layer
+    if (layer == null) {
+        say(context.getString(R.string.structure_svg_empty))
+        return
+    }
+    addSvg(layer)
+    if (result.skipped.isNotEmpty()) say(context.resources.getQuantityString(R.plurals.structure_svg_imported, result.shapes, result.shapes.toString(), result.skipped.joinToString(", ") { it.resolve(context) }))
+}
+
+private suspend fun importModel(context: Context, state: EditorState, picked: List<Uri>): String? =
+    withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val names = picked.map { uri ->
+            (resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+                ?: uri.lastPathSegment ?: "model").substringAfterLast('/').replace(Regex("[^A-Za-z0-9._ -]"), "_").trimStart('.').ifEmpty { "model" }
+        }
+        val main = names.indexOfFirst { it.substringAfterLast('.').lowercase() in setOf("obj", "glb", "gltf") }
+        if (main < 0) return@withContext context.getString(R.string.model_choose_file)
+        val folder = File(ProjectStore(context).mediaDir(state.projectId), "model-${System.currentTimeMillis()}")
+        try {
+            folder.mkdirs()
+            var total = 0L
+            val buffer = ByteArray(1 shl 16)
+            picked.forEachIndexed { i, uri ->
+                resolver.openInputStream(uri)?.use { input ->
+                    File(folder, names[i]).outputStream().use { out ->
+                        while (true) {
+                            val n = input.read(buffer)
+                            if (n < 0) break
+                            total += n
+                            require(total <= MAX_MODEL_BYTES) { "the files are too large" }
+                            out.write(buffer, 0, n)
+                        }
+                    }
+                }
+            }
+            val uri = File(folder, names[main]).toURI().toString()
+            val (bytes, open) = modelFiles(resolver, uri)
+            val count = parseModel(names[main], bytes, open).triangleCount
+            withContext(Dispatchers.Main) { state.addModel(uri, names[main]) }
+            if (count > MODEL_TRIANGLE_BUDGET) context.getString(R.string.model_simplified, "$count", "$MODEL_TRIANGLE_BUDGET") else null
+        } catch (e: Exception) {
+            folder.deleteRecursively()
+            context.getString(R.string.model_unreadable, e.message.orEmpty())
+        } catch (_: OutOfMemoryError) {
+            folder.deleteRecursively()
+            context.getString(R.string.model_too_large)
+        }
+    }
+
+@Composable
+internal fun MultiBar(state: EditorState, modifier: Modifier) {
+    val layers = state.chosenLayers
+    val cut = layers.takeIf { it.size == 2 }?.let { state.scene.cutBetween(it[0].id, it[1].id) }
+    var transition by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+    transition?.let { (a, b) -> TransitionSheet(state, a, b) { transition = null } }
+    Row(modifier.padding(6.dp).clip(RoundedCornerShape(3.dp)).background(Am.PanelInset), verticalAlignment = Alignment.CenterVertically) {
+        val end = layers.isNotEmpty() && state.timeMs >= layers.maxOf { it.endTime }
+        BarButton(if (end) PanelIcons.TrimRight else PanelIcons.TrimLeft, stringResource(if (end) R.string.structure_extend_ends else R.string.structure_extend_starts), Modifier.width(60.dp).fillMaxHeight(), layers.isNotEmpty()) {
+            state.moveClipEdges(end, true)
+        }
+        BarButton(if (end) ChromeIcons.SkipForward else ChromeIcons.SkipBack, stringResource(if (end) R.string.structure_move_ends else R.string.structure_move_starts), Modifier.width(60.dp).fillMaxHeight(), layers.isNotEmpty()) {
+            state.moveClipEdges(end, false)
+        }
+        Spacer(Modifier.weight(1f))
+        val context = LocalContext.current
+        BarButton(ChromeIcons.Transition, stringResource(R.string.transition_add_between), Modifier.width(48.dp).fillMaxHeight().alpha(if (cut != null) 1f else DimAlpha)) {
+            if (cut != null) { state.playing = false; transition = cut.first.id to cut.second.id }
+            else Toast.makeText(context, context.getString(when {
+                layers.size != 2 -> R.string.transition_needs_two
+                layers.any { !it.canAnimate } -> R.string.transition_needs_visual
+                else -> R.string.transition_needs_order
+            }), Toast.LENGTH_LONG).show()
+        }
+        Spacer(Modifier.weight(1f))
+        BarButton(SelectionIcons.Align[0], stringResource(R.string.structure_align_starts), Modifier.width(40.dp).fillMaxHeight(), layers.size > 1) { state.alignClipTimes(0) }
+        BarButton(SelectionIcons.DistributeHorizontal, stringResource(R.string.structure_distribute_starts), Modifier.width(40.dp).fillMaxHeight(), layers.size > 2) { state.alignClipTimes(1) }
+        BarButton(SelectionIcons.Align[2], stringResource(R.string.structure_align_ends), Modifier.width(40.dp).fillMaxHeight(), layers.size > 1) { state.alignClipTimes(2) }
+    }
+}
+
+private val AlignNames = listOf(
+    R.string.structure_align_left, R.string.structure_align_centre, R.string.structure_align_right,
+    R.string.structure_align_top, R.string.structure_align_middle, R.string.structure_align_bottom,
+)
+
+private val PasteLabels = mapOf(
+    StylePart.ColorFill to R.string.structure_paste_fill_color, StylePart.BorderShadow to R.string.structure_paste_border_shadow,
+    StylePart.Blending to R.string.structure_paste_blending,
+)
+
+@Composable
+internal fun MultiTopBar(state: EditorState, modifier: Modifier) {
+    val ids = MultiSelect.ids
+    val scope = rememberCoroutineScope()
+    var alignment by remember { mutableStateOf(false) }
+    val tint = Am.OnAccent
+    Row(modifier.background(Am.Accent), verticalAlignment = Alignment.CenterVertically) {
+        SelectionButton(SelectionIcons.Cancel, stringResource(R.string.structure_cancel_selection), Modifier.width(40.dp).fillMaxHeight(), tint) { MultiSelect.clear() }
+        if (!alignment) {
+            val text = pluralStringResource(R.plurals.structure_layers_selected, ids.size, ids.size.toString())
+            Text(text, Modifier.weight(1f), color = tint, fontSize = 14.sp, maxLines = 1)
+            val cell = Modifier.width(40.dp).fillMaxHeight()
+            SelectionButton(SelectionIcons.Group, stringResource(R.string.structure_group), cell, tint, ids.isNotEmpty()) { state.groupLayers(ids) }
+            SelectionButton(SelectionIcons.Mask, stringResource(R.string.structure_group_mask), cell, tint, ids.size > 1) { state.groupLayers(ids, "mask") }
+            SelectionButton(SelectionIcons.Exclude, stringResource(R.string.structure_group_exclude), cell, tint, ids.size > 1) { state.groupLayers(ids, "exclude") }
+            SelectionButton(ChromeIcons.Trash, stringResource(R.string.structure_delete_selected), cell, tint, ids.isNotEmpty()) { state.deleteChosen() }
+            SelectionButton(SelectionIcons.Next, stringResource(R.string.structure_alignment_options), cell, tint) { alignment = true }
+        } else {
+            val cell = Modifier.weight(1f).fillMaxHeight()
+            SelectionButton(SelectionIcons.Previous, stringResource(R.string.structure_group_options), cell, tint) { alignment = false }
+            SelectionIcons.Align.forEachIndexed { edge, icon ->
+                SelectionButton(icon, stringResource(AlignNames[edge]), cell, tint, ids.isNotEmpty()) { scope.launch { state.alignSelection(edge) } }
+            }
+            SelectionButton(SelectionIcons.DistributeVertical, stringResource(R.string.structure_distribute_vertical), cell, tint, ids.size > 2) { scope.launch { state.distributeSelection(false) } }
+            SelectionButton(SelectionIcons.DistributeHorizontal, stringResource(R.string.structure_distribute_horizontal), cell, tint, ids.size > 2) { scope.launch { state.distributeSelection(true) } }
+        }
+    }
+}
+
+@Composable
+private fun SelectionButton(@DrawableRes icon: Int, description: String, modifier: Modifier, tint: Color, enabled: Boolean = true, action: () -> Unit) {
+    Box(modifier.alpha(if (enabled) 1f else DimAlpha).clickable(enabled = enabled, onClick = action), Alignment.Center) {
+        Icon(painterResource(icon), description, Modifier.size(24.dp), tint = tint)
+    }
+}
+
+@Composable
+internal fun ChoiceList(items: List<String>, onDismiss: () -> Unit, onPick: (Int) -> Unit) {
+    Popup(ChoicePosition, onDismissRequest = onDismiss) {
+        Column(
+            Modifier.width(220.dp).heightIn(max = 280.dp).clip(ItemShape).background(Am.PanelInset).verticalScroll(rememberScrollState()),
+        ) {
+            items.forEachIndexed { i, label ->
+                Box(Modifier.fillMaxWidth().height(40.dp).clickable { onPick(i); onDismiss() }.padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
+                    Text(label, color = Am.OnDark, fontSize = 15.sp, maxLines = 1)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun ParentMenu(state: EditorState, onDismiss: () -> Unit) {
+    val layer = state.selected ?: return
+    val others = state.scene.layers.filter { it.id != layer.id }.reversed()
+    val current = layer.node["parent"]?.toLongOrNull()
+    ChoiceList(
+        listOf(stringResource(R.string.none)) + others.map { (if (it.id == current) "> " else "") + it.label.ifEmpty { it.kind } }, onDismiss,
+    ) { i -> state.setParent(if (i == 0) null else others[i - 1].id) }
+}
+
+@Composable
+internal fun PasteStyleMenu(state: EditorState, onDismiss: () -> Unit) {
+    val parts = StylePart.entries
+    ChoiceList(parts.map { stringResource(PasteLabels.getValue(it)) } + stringResource(R.string.structure_paste_style), onDismiss) { i ->
+        state.pasteStyle(if (i < parts.size) setOf(parts[i]) else parts.toSet())
+    }
+}
+
+internal object ChoicePosition : androidx.compose.ui.window.PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
+                                   layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize): androidx.compose.ui.unit.IntOffset {
+        val desired = if (layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) anchorBounds.right - popupContentSize.width else anchorBounds.left
+        return androidx.compose.ui.unit.IntOffset(
+            desired.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
+            (anchorBounds.bottom - popupContentSize.height).coerceIn(0, (windowSize.height - popupContentSize.height).coerceAtLeast(0)),
+        )
+    }
+}

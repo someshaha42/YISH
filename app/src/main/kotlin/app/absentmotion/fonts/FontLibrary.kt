@@ -1,0 +1,244 @@
+package app.absentmotion.fonts
+
+import android.content.Context
+import android.graphics.Typeface
+import android.graphics.fonts.Font
+import android.graphics.fonts.SystemFonts
+import android.net.Uri
+import android.provider.OpenableColumns
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.net.URL
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.HttpsURLConnection
+
+class FontLibrary(context: Context) {
+    private val context = context.applicationContext
+    private val prefs = this.context.getSharedPreferences("fonts", Context.MODE_PRIVATE)
+    private val imported = File(this.context.filesDir, "fonts/imported").apply { mkdirs() }
+    private val cache = File(this.context.filesDir, "fonts/google").apply { mkdirs() }
+    private val builtin = File(this.context.filesDir, "fonts/builtin").apply { mkdirs() }
+    private val bundledNames: Set<String> by lazy {
+        this.context.assets.list("fonts").orEmpty().flatMap { folder ->
+            this.context.assets.list("fonts/$folder").orEmpty().filter { it.endsWith(".ttf") }.map { "$folder/$it" }
+        }.toSet()
+    }
+    private val downloadLocks = ConcurrentHashMap<String, Mutex>()
+    private val fontRevision = MutableStateFlow(0L)
+    val revision = fontRevision.asStateFlow()
+    private val failed = ConcurrentHashMap<String, Long>()
+    private fun read(key: String): List<String> = runCatching {
+        val array = JSONArray(prefs.getString(key, "[]"))
+        List(array.length()) { array.getString(it) }
+    }.getOrDefault(emptyList())
+    val favourites: List<String> get() = read("favourites")
+    val recent: List<String> get() {
+        val uses = JSONObject(prefs.getString("uses", "{}")!!)
+        return read("recent").ifEmpty { listOf(FontName.Default.xml) }.sortedByDescending { uses.optInt(it) }
+    }
+    fun remember(name: String) {
+        val uses = JSONObject(prefs.getString("uses", "{}")!!)
+        uses.put(name, uses.optInt(name) + 1)
+        prefs.edit().putString("recent", JSONArray((listOf(name) + read("recent")).distinct().take(30)).toString())
+            .putString("uses", uses.toString()).apply()
+    }
+    fun favourite(name: String) {
+        val old = favourites
+        prefs.edit().putString("favourites", JSONArray(if (name in old) old - name else old + name).toString()).apply()
+    }
+    var browserCategories: Set<Int>
+        get() = prefs.getStringSet("browserCategories", emptySet())!!.mapNotNull { it.toIntOrNull() }.toSet()
+        set(value) { prefs.edit().putStringSet("browserCategories", value.map { "$it" }.toSet()).apply() }
+    var browserSorting: String
+        get() = prefs.getString("browserSorting", "Popular") ?: "Popular"
+        set(value) { prefs.edit().putString("browserSorting", value).apply() }
+    var browserLanguage: Int
+        get() = prefs.getInt("browserScript", 0)
+        set(value) { prefs.edit().putInt("browserScript", value).apply() }
+    fun deleteImported(name: String) {
+        val font = FontName.parse(name)
+        if (font.source != "imported") return
+        File(imported, File(font.family).name).delete()
+        prefs.edit().putString("favourites", JSONArray(favourites - name).toString())
+            .putString("recent", JSONArray(read("recent") - name).toString()).apply()
+        fontRevision.update { it + 1 }
+    }
+    fun importedFonts(): List<FontName> = imported.listFiles()?.filter { it.extension.lowercase() in listOf("ttf", "otf") }
+        ?.sortedByDescending { it.lastModified() }?.map { FontName("imported", it.name) } ?: emptyList()
+    private fun cachedFile(name: String): File = File(cache,
+        MessageDigest.getInstance("SHA-256").digest(name.toByteArray()).joinToString("") { "%02x".format(it) } + ".ttf")
+    private val systemFonts: Set<Font> by lazy { SystemFonts.getAvailableFonts() }
+    private val systemFamilies by lazy { systemFonts.groupBy { font ->
+        familyKey(font.file?.nameWithoutExtension?.substringBefore('-') ?: "")
+    } }
+    private fun familyKey(value: String) = value.lowercase().filter { it.isLetterOrDigit() }
+    fun systemFont(name: String): Font? {
+        val wanted = FontName.parse(name)
+        if (wanted.source != "googlefonts") return null
+        return systemFamilies[familyKey(wanted.family)]?.minByOrNull { font -> kotlin.math.abs(font.style.weight - wanted.weight) +
+            if ((font.style.slant == 1) == wanted.italic) 0 else 1000 }
+    }
+    fun fontIndex(name: String): Int = systemFont(name)?.takeIf { it.file == localFile(name) }?.ttcIndex ?: 0
+    fun systemFamily(name: String): String? = when (FontName.parse(name).family) {
+        "Roboto" -> "sans-serif"; "Roboto Condensed" -> "sans-serif-condensed"; "Noto Serif" -> "serif"; "Droid Sans Mono" -> "monospace"; else -> null
+    }
+    private fun bundledAsset(font: FontName, exact: Boolean = true): String? = BundledFonts.pick(font, bundledNames, exact)
+    fun isBundled(name: String): Boolean = bundledAsset(FontName.parse(name)) != null
+    private val builtinCurrent: Boolean by lazy {
+        val stamp = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        if (prefs.getLong("builtinStamp", 0L) != stamp) {
+            builtin.listFiles()?.forEach { it.delete() }
+            prefs.edit().putLong("builtinStamp", stamp).apply()
+        }
+        true
+    }
+    private fun bundledFile(asset: String): File? = synchronized(builtin) {
+        check(builtinCurrent)
+        val target = File(builtin, asset.replace('/', '_'))
+        if (!target.isFile || target.length() == 0L) runCatching {
+            val temporary = File.createTempFile("builtin-", ".font", builtin)
+            try {
+                context.assets.open("fonts/$asset").use { input -> temporary.outputStream().use { input.copyTo(it) } }
+                check(temporary.renameTo(target))
+            } finally { temporary.delete() }
+        }
+        target.takeIf { it.isFile && it.length() > 0 }
+    }
+    fun localFile(name: String): File? {
+        val font = FontName.parse(name)
+        if (font.source == "imported") return File(imported, File(font.family).name).takeIf { it.isFile }
+        bundledAsset(font)?.let { asset -> bundledFile(asset)?.let { return it } }
+        cachedFile(name).takeIf { it.isFile }?.let { return it }
+        systemFont(name)?.file?.takeIf { it.isFile }?.let { return it }
+        val base = when (font.family) { "Roboto" -> "Roboto"; "Noto Serif" -> "NotoSerif"; "Droid Sans Mono" -> "DroidSansMono"; else -> return null }
+        val variant = when (font.weight) { 100 -> "Thin"; 200, 300 -> "Light"; 500 -> "Medium"; 600, 700 -> "Bold"; 800, 900 -> "Black"; else -> "Regular" }
+        val suffix = if (font.italic) { if (variant == "Regular") "Italic" else "${variant}Italic" } else variant
+        return listOf(File("/system/fonts/$base-$suffix.ttf"), File("/system/fonts/$base.ttf"), File("/system/fonts/$base-VariableFont_wght.ttf"))
+            .firstOrNull { it.isFile }
+    }
+    fun renderFile(name: String): File? = localFile(name) ?: bundledAsset(FontName.parse(name), exact = false)?.let { bundledFile(it) }
+    private val faces = ConcurrentHashMap<String, Pair<String, Typeface>>()
+    fun cachedTypeface(name: String): Typeface? = faces[name]?.second
+    fun typeface(name: String): Typeface {
+        val font = FontName.parse(name)
+        val file = renderFile(name)
+        val stamp = file?.let { it.path + ":" + it.lastModified() }.orEmpty()
+        faces[name]?.takeIf { it.first == stamp }?.let { return it.second }
+        val variable = file?.name?.contains("-Variable") == true
+        val face = file?.takeUnless { it.path.startsWith("/system/") && systemFamily(name) != null }?.let { runCatching {
+            Typeface.Builder(it).setTtcIndex(fontIndex(name)).apply { if (variable) setFontVariationSettings("'wght' ${font.weight}") }.build()
+        }.getOrNull() }
+            ?: Typeface.create(systemFamily(name) ?: font.family, Typeface.NORMAL)
+        return (if (font.source == "imported" || variable) face else Typeface.create(face, font.weight, font.italic)).also { faces[name] = stamp to it }
+    }
+    suspend fun import(uri: Uri): FontName = importAll(uri).first()
+
+    suspend fun importAll(uri: Uri): List<FontName> = withContext(Dispatchers.IO) {
+        val filename = context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+            if (it.moveToFirst()) it.getString(0) else null
+        } ?: uri.lastPathSegment ?: "font.ttf"
+        val mime = context.contentResolver.getType(uri)?.lowercase().orEmpty()
+        val ext = filename.substringAfterLast('.', "").lowercase()
+        val isZip = ext == "zip" || mime in listOf("application/zip", "application/x-zip-compressed")
+        if (isZip) {
+            return@withContext importFromZip(uri)
+        }
+        require(ext in listOf("ttf", "otf")) { "Select a .ttf, .otf, or .zip font file." }
+        val temporary = File.createTempFile("import-", ".font", cache)
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                temporary.outputStream().use { output -> copyLimited(input, output) }
+            } ?: error("Cannot read font.")
+            listOf(saveValidatedFont(temporary, filename))
+        } finally {
+            temporary.delete()
+        }
+    }
+
+    private fun importFromZip(uri: Uri): List<FontName> {
+        val out = mutableListOf<FontName>()
+        context.contentResolver.openInputStream(uri)?.use { stream ->
+            FontZipImporter.extractFontFiles(stream, cache) { entryName, extractedFile ->
+                Typeface.createFromFile(extractedFile)
+                out += saveValidatedFont(extractedFile, entryName)
+            }
+        } ?: error("Cannot read ZIP archive.")
+        require(out.isNotEmpty()) { "No valid .ttf or .otf fonts found inside the ZIP file." }
+        return out
+    }
+
+    private fun saveValidatedFont(temporary: File, originalName: String): FontName {
+        require(FontZipImporter.hasValidFontHeader(temporary)) { "Invalid font file." }
+        Typeface.createFromFile(temporary)
+        imported.listFiles()?.firstOrNull {
+            it.isFile && it.length() == temporary.length() && it.readBytes().contentEquals(temporary.readBytes())
+        }?.let { return FontName("imported", it.name) }
+
+        val cleanBase = File(originalName).name.replace(Regex("[^\\p{L}\\p{N} ._-]"), "_")
+        val ext = cleanBase.substringAfterLast('.', "ttf").lowercase().let { if (it in listOf("ttf", "otf")) it else "ttf" }
+        val stem = cleanBase.substringBeforeLast('.', cleanBase).ifBlank { "font" }
+        var destination = File(imported, "$stem.$ext")
+        var number = 1
+        while (destination.exists()) {
+            destination = File(imported, "$stem-${number++}.$ext")
+        }
+        if (!temporary.renameTo(destination)) {
+            temporary.copyTo(destination, overwrite = true)
+            temporary.delete()
+        }
+        fontRevision.update { it + 1 }
+        return FontName("imported", destination.name)
+    }
+    suspend fun resolve(name: String): File? = withContext(Dispatchers.IO) {
+        localFile(name)?.let { return@withContext it }
+        val font = FontName.parse(name)
+        if (font.source != "googlefonts") return@withContext null
+        downloadLocks.getOrPut(name) { Mutex() }.withLock {
+            localFile(name)?.let { return@withLock it }
+            if (System.currentTimeMillis() - (failed[name] ?: 0L) < 60_000) return@withLock null
+            runCatching {
+                val css = request("https://fonts.googleapis.com/css2?family=${Uri.encode(font.family)}:ital,wght@${if (font.italic) 1 else 0},${font.weight}") { it.reader().readText() }
+                val fontUrl = Regex("url\\((https://fonts\\.gstatic\\.com/[^)]+)\\)").find(css)?.groupValues?.get(1) ?: error("Font unavailable")
+                val temporary = File.createTempFile("download-", ".font", cache)
+                try {
+                    request(fontUrl) { input -> temporary.outputStream().use { copyLimited(input, it) } }
+                    Typeface.createFromFile(temporary)
+                    val destination = cachedFile(name)
+                    check(temporary.renameTo(destination))
+                    fontRevision.update { it + 1 }
+                    destination
+                } finally { temporary.delete() }
+            }.onSuccess { failed.remove(name) }.getOrElse { failed[name] = System.currentTimeMillis(); null }
+        }
+    }
+    private fun <T> request(url: String, read: (java.io.InputStream) -> T): T {
+        val target = URL(url)
+        require(target.protocol == "https" && target.host in listOf("fonts.googleapis.com", "fonts.gstatic.com"))
+        val connection = target.openConnection() as HttpsURLConnection
+        connection.instanceFollowRedirects = false
+        connection.connectTimeout = 10000
+        connection.readTimeout = 10000
+        connection.setRequestProperty("User-Agent", "AbsentMotion/1.0")
+        return try { check(connection.responseCode == 200); connection.inputStream.use(read) } finally { connection.disconnect() }
+    }
+    private fun copyLimited(input: java.io.InputStream, output: java.io.OutputStream) {
+        val bytes = ByteArray(8192)
+        var total = 0
+        while (true) {
+            val count = input.read(bytes)
+            if (count < 0) break
+            total += count
+            require(total <= 32 * 1024 * 1024) { "Font is too large." }
+            output.write(bytes, 0, count)
+        }
+    }
+}
